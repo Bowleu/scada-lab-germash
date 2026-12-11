@@ -1,0 +1,1 @@
+/usr/bin/c++ -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/plc-emulator.dir/link.d "CMakeFiles/plc-emulator.dir/src/main.cpp.o" -o plc-emulator  /usr/lib/x86_64-linux-gnu/libmodbus.so

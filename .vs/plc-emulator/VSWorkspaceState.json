@@ -1,0 +1,14 @@
+{
+  "OutputFoldersPerTargetSystem": {
+    "Local Machine": [
+      "plc-emulator\\out\\build\\x64-debug",
+      "plc-emulator\\out\\install\\x64-debug",
+      "plc-emulator\\out\\build\\x64-release",
+      "plc-emulator\\out\\install\\x64-release",
+      "plc-emulator\\out\\build\\x86-debug",
+      "plc-emulator\\out\\install\\x86-debug",
+      "plc-emulator\\out\\build\\x86-release",
+      "plc-emulator\\out\\install\\x86-release"
+    ]
+  }
+}

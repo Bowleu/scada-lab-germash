@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"/mnt/c/Users/uuser/desktop/scada-lab-germash/plc-emulator/build-linux/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

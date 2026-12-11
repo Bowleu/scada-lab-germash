@@ -1,0 +1,7 @@
+/mnt/c/Users/uuser/desktop/scada-lab-germash/plc-emulator/build-linux/CMakeFiles/plc-emulator.dir
+/mnt/c/Users/uuser/desktop/scada-lab-germash/plc-emulator/build-linux/CMakeFiles/edit_cache.dir
+/mnt/c/Users/uuser/desktop/scada-lab-germash/plc-emulator/build-linux/CMakeFiles/rebuild_cache.dir
+/mnt/c/Users/uuser/desktop/scada-lab-germash/plc-emulator/build-linux/CMakeFiles/list_install_components.dir
+/mnt/c/Users/uuser/desktop/scada-lab-germash/plc-emulator/build-linux/CMakeFiles/install.dir
+/mnt/c/Users/uuser/desktop/scada-lab-germash/plc-emulator/build-linux/CMakeFiles/install/local.dir
+/mnt/c/Users/uuser/desktop/scada-lab-germash/plc-emulator/build-linux/CMakeFiles/install/strip.dir

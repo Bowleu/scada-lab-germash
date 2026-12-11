@@ -16,11 +16,13 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <mutex>
 #include <random>
 #include <string>
@@ -90,39 +92,155 @@ Config parse_config(int argc, char** argv) {
     return cfg;
 }
 
-// TODO 1: создать карту регистров (2 coils, 1 discrete input, 2 holding, 2 input)
-// и записать начальные значения: задание мощности cfg.heater_default, температура T_AMB.
-// При ошибке вернуть nullptr.
 modbus_mapping_t* create_mapping(const Config& cfg) {
-    (void)cfg;
-    return nullptr;
+    modbus_mapping_t* map = modbus_mapping_new(2, 1, 2, 2);
+    if (map == nullptr) {
+        return nullptr;
+    }
+
+    map->tab_registers[HR_HEATER_SETPOINT] = static_cast<uint16_t>(cfg.heater_default);
+    map->tab_input_registers[IR_TEMPERATURE] = static_cast<uint16_t>(T_AMB * 10);
+    return map;
 }
 
-// TODO 2: цикл модели. Пока g_running: под мьютексом прочитать задание и катушки,
-// сделать шаг Эйлера с h = DT * cfg.speed, добавить шум, под мьютексом записать
-// IR_TEMPERATURE (x10, int16), IR_HEATER_ACTUAL, DI_GAS; раз в секунду печатать состояние.
 void simulate(modbus_mapping_t* map, std::mutex& mtx, const Config& cfg) {
-    (void)map;
-    (void)mtx;
-    (void)cfg;
+    double t = T_AMB;
+    std::mt19937 rng(std::random_device{}());
+    std::uniform_real_distribution<double> noise(-1.0, 1.0);
+    const double h = DT * cfg.speed;
+    int steps_since_log = 0;
+
+    while (g_running) {
+        int power;
+        double noise_amplitude;
+        bool cooler;
+        bool gas;
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            power = std::clamp<int>(map->tab_registers[HR_HEATER_SETPOINT], 0, 100);
+            noise_amplitude = map->tab_registers[HR_NOISE] / 10.0;
+            cooler = map->tab_bits[COIL_COOLER] != 0;
+            gas = map->tab_bits[COIL_GAS_LEAK] != 0;
+        }
+
+        t += h * (A * power - B * (t - T_AMB) - C * cooler * (t - T_COOL));
+        const double measured = t + noise_amplitude * noise(rng);
+        const auto temperature_x10 = static_cast<int16_t>(std::lround(measured * 10));
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            map->tab_input_registers[IR_TEMPERATURE] = static_cast<uint16_t>(temperature_x10);
+            map->tab_input_registers[IR_HEATER_ACTUAL] = static_cast<uint16_t>(power);
+            map->tab_input_bits[DI_GAS] = gas;
+        }
+
+        if (++steps_since_log == 10) {
+            std::printf("T=%5.1f °C heater=%3d %% cooler=%s gas=%d\n",
+                        measured, power, cooler ? "ON" : "OFF", gas);
+            std::fflush(stdout);
+            steps_since_log = 0;
+        }
+        std::this_thread::sleep_for(std::chrono::duration<double>(DT));
+    }
 }
 
-// TODO 3: обслуживание клиентов через select(): принимать подключения на server,
-// на запросы клиентов отвечать modbus_receive/modbus_reply под мьютексом,
-// отключившихся закрывать. Выйти, когда g_running станет false.
 void serve(modbus_t* ctx, int server, modbus_mapping_t* map, std::mutex& mtx) {
-    (void)ctx;
-    (void)server;
-    (void)map;
-    (void)mtx;
+    if (server < 0 || server >= FD_SETSIZE) {
+        std::fprintf(stderr, "Дескриптор %d вне диапазона select()\n", server);
+        return;
+    }
+
+    fd_set sockets;
+    FD_ZERO(&sockets);
+    FD_SET(server, &sockets);
+    int max_fd = server;
+    uint8_t request[MODBUS_TCP_MAX_ADU_LENGTH];
+
+    while (g_running) {
+        fd_set ready = sockets;
+        timeval timeout{0, 200000};
+        if (select(max_fd + 1, &ready, nullptr, nullptr, &timeout) == -1) {
+            if (errno == EINTR) continue;
+            std::perror("select");
+            break;
+        }
+
+        for (int fd = 0; fd <= max_fd; ++fd) {
+            if (!FD_ISSET(fd, &ready)) continue;
+            if (fd == server) {
+                int client = accept(server, nullptr, nullptr);
+                if (client == -1) {
+                    if (errno != EINTR) std::perror("accept");
+                    continue;
+                }
+                if (client >= FD_SETSIZE) {
+                    close(client);
+                    continue;
+                }
+                FD_SET(client, &sockets);
+                max_fd = std::max(max_fd, client);
+                std::printf("Клиент подключён (fd=%d)\n", client);
+                continue;
+            }
+
+            modbus_set_socket(ctx, fd);
+            int length = modbus_receive(ctx, request);
+            if (length > 0) {
+                std::lock_guard<std::mutex> lock(mtx);
+                modbus_reply(ctx, request, length, map);
+            } else if (length == -1) {
+                close(fd);
+                FD_CLR(fd, &sockets);
+                while (max_fd > server && !FD_ISSET(max_fd, &sockets)) --max_fd;
+                std::printf("Клиент отключён (fd=%d)\n", fd);
+            }
+        }
+    }
+
+    for (int fd = 0; fd <= max_fd; ++fd) {
+        if (fd != server && FD_ISSET(fd, &sockets)) close(fd);
+    }
 }
 
 }  // namespace
 
-// TODO 4: обработчики сигналов, карта регистров, modbus_new_tcp + modbus_tcp_listen
-// на cfg.port, поток simulate, serve, после выхода - остановка потока и освобождение ресурсов.
 int main(int argc, char** argv) {
-    Config cfg = parse_config(argc, argv);
-    (void)cfg;
+    const Config cfg = parse_config(argc, argv);
+    std::signal(SIGINT, on_signal);
+    std::signal(SIGTERM, on_signal);
+    std::signal(SIGPIPE, SIG_IGN);
+
+    modbus_mapping_t* map = create_mapping(cfg);
+    if (map == nullptr) {
+        std::fprintf(stderr, "create_mapping: %s\n", modbus_strerror(errno));
+        return 1;
+    }
+
+    modbus_t* ctx = modbus_new_tcp(nullptr, cfg.port);
+    if (ctx == nullptr) {
+        std::fprintf(stderr, "modbus_new_tcp: %s\n", modbus_strerror(errno));
+        modbus_mapping_free(map);
+        return 1;
+    }
+
+    const int server = modbus_tcp_listen(ctx, 16);
+    if (server == -1) {
+        std::fprintf(stderr, "modbus_tcp_listen: %s\n", modbus_strerror(errno));
+        modbus_free(ctx);
+        modbus_mapping_free(map);
+        return 1;
+    }
+
+    std::printf("PLC emulator: Modbus TCP на порту %d, ускорение x%.1f\n", cfg.port, cfg.speed);
+    std::fflush(stdout);
+    std::mutex mtx;
+    std::thread model(simulate, map, std::ref(mtx), std::cref(cfg));
+    serve(ctx, server, map, mtx);
+
+    g_running = false;
+    std::puts("Остановка...");
+    model.join();
+    close(server);
+    modbus_free(ctx);
+    modbus_mapping_free(map);
     return 0;
 }
